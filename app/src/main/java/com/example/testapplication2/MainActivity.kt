@@ -10,17 +10,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.testapplication2.ui.theme.TestApplication2Theme
-import com.example.testapplication2.authUI.*
+import com.example.testapplication2.authUI.LandingPage
+import com.example.testapplication2.authUI.LoginScreen
+import com.example.testapplication2.authUI.CreateAccountPage
 import com.example.testapplication2.studentUI.*
 import com.example.testapplication2.teacherUI.*
 import com.example.testapplication2.repositories.fetchConfirmedStats
+import com.example.testapplication2.supabase
 
 import io.github.jan.supabase.auth.auth
-
-
-
-
-
 
 class MainActivity : ComponentActivity() {
 
@@ -125,7 +123,7 @@ class MainActivity : ComponentActivity() {
                             className     = java.net.URLDecoder.decode(
                                 back.arguments?.getString("className") ?: "", "UTF-8"
                             ),
-                            fetchConfirmedStats = ::fetchConfirmedStats  // your repository function
+                            fetchConfirmedStats = ::fetchConfirmedStats
                         )
                     }
 
@@ -165,8 +163,7 @@ class MainActivity : ComponentActivity() {
                             navController = navController,
                             supabase = supabase,
                             sessionId = "",
-                            classId = "" ,
-                            //className = ""
+                            classId = ""
                         )
                     }
                 }

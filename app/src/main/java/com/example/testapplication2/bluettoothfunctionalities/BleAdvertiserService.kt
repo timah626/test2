@@ -2,6 +2,7 @@ package com.example.testapplication2.bluettoothfunctionalities
 
 
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -37,6 +38,7 @@ class BleAdvertiserService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    @SuppressLint("MissingPermission")
     override fun onCreate() {
         super.onCreate()
         val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
@@ -55,6 +57,7 @@ class BleAdvertiserService : Service() {
         return START_STICKY
     }
 
+    @SuppressLint("MissingPermission")
     private fun startAdvertising(sessionCode: String) {
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
@@ -66,10 +69,6 @@ class BleAdvertiserService : Service() {
         // Using a custom UUID for the application
         val appUuid = UUID.fromString("550e8400-e29b-41d4-a716-446655440000")
 
-        // CRITICAL FIX: We must keep the advertisement data under 31 bytes.
-        // A 128-bit UUID (16 bytes) + payload (6 bytes) + headers + flags
-        // quickly hits this limit.
-        // We remove the redundant 'addServiceUuid' and only use 'addServiceData'.
         val data = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
             .setIncludeTxPowerLevel(false)
@@ -79,8 +78,8 @@ class BleAdvertiserService : Service() {
         try {
             bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) // reset if active
             bluetoothLeAdvertiser?.startAdvertising(settings, data, advertiseCallback)
-        } catch (e: SecurityException) {
-            Log.e("BleAdvertiserService", "Missing permissions for BLE advertising", e)
+        } catch (_: SecurityException) {
+            Log.e("BleAdvertiserService", "Missing permissions for BLE advertising")
         }
     }
 
@@ -102,12 +101,13 @@ class BleAdvertiserService : Service() {
             .build()
     }
 
+    @SuppressLint("MissingPermission")
     override fun onDestroy() {
         super.onDestroy()
         try {
             bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback)
-        } catch (e: SecurityException) {
-            Log.e("BleAdvertiserService", "Missing permissions to stop BLE advertising", e)
+        } catch (_: SecurityException) {
+            Log.e("BleAdvertiserService", "Missing permissions to stop BLE advertising")
         }
     }
 

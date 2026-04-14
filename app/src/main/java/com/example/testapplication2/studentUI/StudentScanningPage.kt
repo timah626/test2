@@ -1,4 +1,5 @@
 package com.example.testapplication2.studentUI
+
 import com.example.testapplication2.models.CheckInStatus
 import com.example.testapplication2.models.SessionRow
 import com.example.testapplication2.utils.parseInstant
@@ -6,8 +7,6 @@ import com.example.testapplication2.bluettoothfunctionalities.startBleScanning
 import com.example.testapplication2.bluettoothfunctionalities.stopBleScanning
 import com.example.testapplication2.repositories.markAttendance
 import com.example.testapplication2.AppBar
-
-
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,7 +53,7 @@ fun StudentScanningPage(
     studentId: String,
     studentName: String,
     className: String,
-    classId: String       // needed to calculate attendance stats on the confirmed page
+    classId: String
 ) {
     val context = LocalContext.current
     val scope   = rememberCoroutineScope()
@@ -65,21 +64,21 @@ fun StudentScanningPage(
     var markedStatus       by remember { mutableStateOf<CheckInStatus?>(null) }
     var session            by remember { mutableStateOf<SessionRow?>(null) }
     var secondsLeft        by remember { mutableStateOf(0) }
-    var permissionsGranted by remember { mutableStateOf(false) } // ← gates the scan
+    var permissionsGranted by remember { mutableStateOf(false) }
 
     // ── Permission launcher ────────────────────────────────────────────────
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         if (permissions.values.all { it }) {
-            permissionsGranted = true   // ← scan will now start
+            permissionsGranted = true
         } else {
             errorMessage = "Bluetooth permissions are required to check in."
             scanState    = ScanState.ERROR
         }
     }
 
-    // Ask immediately when screen opens
+    // Ask for permissions immediately when screen opens
     LaunchedEffect(Unit) {
         permissionLauncher.launch(
             arrayOf(
@@ -90,8 +89,10 @@ fun StudentScanningPage(
         )
     }
 
-    // ── Fetch session ──────────────────────────────────────────────────────
+    // ── FIXED: Single merged effect — fetch session, wait for permissions, then scan ──
     LaunchedEffect(sessionId) {
+
+        // Step 1: Fetch the session from Supabase
         try {
             val fetched = supabase.postgrest.from("sessions")
                 .select { filter { eq("id", sessionId) } }
@@ -103,42 +104,43 @@ fun StudentScanningPage(
             val windowEnd = startedAt.plusSeconds(fetched.time_window * 60L)
             val remaining = java.time.Instant.now()
                 .until(windowEnd, java.time.temporal.ChronoUnit.SECONDS)
-            secondsLeft   = if (remaining > 0) remaining.toInt() else 0
+            secondsLeft = if (remaining > 0) remaining.toInt() else 0
 
         } catch (e: Exception) {
             scanState    = ScanState.ERROR
             errorMessage = "Could not load session info: ${e.message}"
+            return@LaunchedEffect
         }
-    }
 
-    // ── Countdown tick ─────────────────────────────────────────────────────
-    LaunchedEffect(scanState) {
-        if (scanState == ScanState.SCANNING) {
-            while (secondsLeft > 0) {
-                delay(1_000L)
-                secondsLeft = (secondsLeft - 1).coerceAtLeast(0)
-            }
+        // Step 2: Wait for permissions to be granted (up to 5 seconds)
+        var waited = 0
+        while (!permissionsGranted && waited < 10) {
+            delay(500L)
+            waited++
         }
-    }
+        if (!permissionsGranted) {
+            scanState    = ScanState.ERROR
+            errorMessage = "Bluetooth permissions are required to check in."
+            return@LaunchedEffect
+        }
 
-    // ── Start BLE scan — waits for BOTH session loaded + permissions granted
-    LaunchedEffect(session, permissionsGranted) {
+        // Step 3: Both session and permissions are ready — start BLE scan
         val currentSession = session ?: return@LaunchedEffect
-        if (!permissionsGranted) return@LaunchedEffect  // don't scan until user taps Allow
+        if (scanState != ScanState.SCANNING) return@LaunchedEffect
 
         val result = startBleScanning(context) { detectedCode ->
             if (scanState != ScanState.SCANNING) return@startBleScanning
-            if (detectedCode != currentSession.session_code) return@startBleScanning
+            if (detectedCode.trim() != currentSession.session_code.trim()) return@startBleScanning
 
             scope.launch {
                 stopBleScanning(context)
                 scanState = ScanState.MARKING
 
                 val attendanceResult = markAttendance(
-                    supabase   = supabase,
-                    sessionId  = sessionId,
-                    studentId  = studentId,
-                    session    = currentSession
+                    supabase  = supabase,
+                    sessionId = sessionId,
+                    studentId = studentId,
+                    session   = currentSession
                 )
 
                 attendanceResult.fold(
@@ -157,6 +159,16 @@ fun StudentScanningPage(
         result.onFailure { err ->
             errorMessage = err.message
             scanState    = ScanState.ERROR
+        }
+    }
+
+    // ── Countdown tick ─────────────────────────────────────────────────────
+    LaunchedEffect(scanState) {
+        if (scanState == ScanState.SCANNING) {
+            while (secondsLeft > 0) {
+                delay(1_000L)
+                secondsLeft = (secondsLeft - 1).coerceAtLeast(0)
+            }
         }
     }
 
@@ -290,20 +302,16 @@ fun StudentScanningPage(
                     }
 
                     ScanState.SUCCESS -> {
-                        // Navigate to the confirmed page — do it once via LaunchedEffect
                         LaunchedEffect(Unit) {
                             val encodedClass = java.net.URLEncoder.encode(className, "UTF-8")
                             navController.navigate(
                                 "attendanceConfirmed/$sessionId/$studentId/$classId/$encodedClass"
                             ) {
-                                // Remove the scanning screen from the back stack so
-                                // pressing back from the confirmed page goes home, not back here
                                 popUpTo("studentScanning/{sessionId}/{studentId}/{studentName}/{className}/{classId}") {
                                     inclusive = true
                                 }
                             }
                         }
-                        // Show a brief spinner while the navigation fires
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = GreenColor)
                         }
@@ -350,8 +358,8 @@ fun StudentScanningPage(
                         Spacer(modifier = Modifier.height(32.dp))
                         Button(
                             onClick = {
-                                scanState    = ScanState.SCANNING
                                 errorMessage = null
+                                scanState    = ScanState.SCANNING
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = BlueColor)
                         ) {
